@@ -1,4 +1,5 @@
 from smoke import *
+get("/progress/"+k,data=b"0",headers={"X-HomeTV":"1"})
 from playwright.sync_api import sync_playwright
 with sync_playwright() as pw:
  b=pw.chromium.launch(executable_path=os.environ.get('CHROME'),args=['--no-sandbox'])
@@ -17,10 +18,10 @@ with sync_playwright() as pw:
  p.click('.card')
  p.wait_for_function('!v.paused')
  p.evaluate('v.currentTime=12')
- p.wait_for_timeout(300)
+ p.wait_for_timeout(500)
  p.click('#close')
- p.wait_for_timeout(300)
- print(s.progress())
+ p.wait_for_timeout(500)
+ assert 11 < next(iter(s.progress().values())) < 16
  p=page()
  p.click('#cinema')
  p.click('.card')

@@ -238,7 +238,7 @@ def desktop():
     import webbrowser
     app = tk.Tk()
     app.title('HomeTV • Сервер')
-    app.geometry('670x540')
+    app.geometry('700x610')
     app.configure(bg='#151517')
     app.option_add('*Font','{Segoe UI} 11')
     roots = read('roots.json',[])
