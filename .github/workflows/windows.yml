@@ -1,0 +1,28 @@
+name: HomeTV Windows
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m pip install -r requirements.txt
+          python -m PyInstaller --clean -y --onefile --windowed --name HomeTV --add-data "index.html;." --collect-all imageio_ffmpeg server.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HomeTV-Windows-x64
+          path: dist/HomeTV.exe
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          python -m pip install playwright
+          CHROME=$(which google-chrome) python browser_test.py

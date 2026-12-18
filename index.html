@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HomeTV</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101012;color:#fff;font:16px Arial,sans-serif}
+header,nav,.row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header{padding:18px 5%;background:#101012;position:sticky;top:0;z-index:2}
+strong{font-size:27px;letter-spacing:-1.6px;margin-right:3vw}strong span,.active{color:#ff7522}
+button,input{font:inherit;color:inherit;border:none;border-radius:12px;padding:12px 18px;background:#28282d}
+button{cursor:pointer;font-weight:bold}button:hover{filter:brightness(1.2)}nav button{background:none;padding:9px}
+input{margin-left:auto;max-width:100%;width:240px}main{padding:0 5% 60px}
+.hero{background:linear-gradient(90deg,#121215 4%,#121215c9 32%,#12121522),var(--img) center/cover,#27262c;min-height:clamp(320px,44vw,540px);display:flex;flex-direction:column;justify-content:end;align-items:start;padding:5%;border-radius:24px}
+h1{font-size:clamp(30px,5vw,68px);letter-spacing:-.04em;margin:15px 0;overflow-wrap:anywhere;max-width:100%}
+h2{margin:34px 0 16px}small,p{color:#bbbcc3;line-height:1.55}.hero p{color:white}
+.primary{background:linear-gradient(110deg,#ff8a00,#ff4a14);padding:15px 25px}
+.tag{font-size:12px;font-weight:bold;letter-spacing:1.8px;color:#ff9145}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(240px,100%),1fr));gap:24px 16px}
+.card{background:none;padding:0;text-align:left;overflow:hidden}.art{aspect-ratio:16/9;background:var(--img) center/cover,#25252a;border-radius:13px;overflow:hidden;position:relative;margin-bottom:10px}
+.art i{position:absolute;bottom:0;height:4px;background:#ff6922}.card b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.line{display:flex;gap:25px;padding:17px 0;border-bottom:1px solid #303036}.line time{color:#ff9145}
+dialog{background:#161619;color:white;border:0;border-radius:18px;width:min(960px,96%);padding:18px}dialog::backdrop{background:#000d}
+video{width:100%;max-height:70vh;background:black;margin-top:12px}#close{margin-left:auto}
+@media(max-width:720px){header{gap:7px}nav{gap:0}strong{font-size:22px;margin:0}nav button{font-size:14px}input{width:100%}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.hero{background-position:center}.card{font-size:14px}}
+</style>
+<header><strong>Home<span>TV</span></strong><nav><button id="tv">Эфир</button><button id="cinema">Кинотеатр</button></nav><input id="query" type="search" placeholder="Поиск фильма или сериала" aria-label="Поиск"></header>
+<main id="root">Подключение…</main>
+<dialog id="player"><div class="row"><b id="caption"></b><button id="close">Закрыть ×</button></div><video controls playsinline></video><p id="notice"></p></dialog>
+<script>
+const $=s=>document.querySelector(s),root=$('#root'),q=$('#query'),v=$('video'),modal=$('dialog')
+let data,library={},live=true,current=null,offset=0,lastSave=0
+const esc=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+const mediaName=m=>esc(m.title)+' '+m.ep
+const clock=t=>new Date(t*1000).toLocaleTimeString('ru',{hour:'2-digit',minute:'2-digit'})
+const now=()=>Date.now()/1000+offset
+const minutes=t=>Math.ceil(t/60)+' мин'
+const active=m=>data.progress[m.id]>0&&data.progress[m.id]<m.d-2
+function cards(list,title){
+ if(!list.length)return ''
+ return '<h2>'+title+'</h2><section class="grid">'+list.map(m=>`<button class="card" data-id="${m.id}"><div class="art" style="--img:url(/cover/${m.id})"><i style="width:${100*(data.progress[m.id]||0)/m.d}%"></i></div><b>${mediaName(m)}</b><small>${active(m)?'Осталось '+minutes(m.d-data.progress[m.id]):minutes(m.d)}</small></button>`).join('')+'</section>'
+}
+function render(){
+ $('#tv').classList.toggle('active',live)
+ $('#cinema').classList.toggle('active',!live)
+ if(!data.media.length){root.innerHTML='<section class="hero"><span class="tag">HOMETV</span><h1>Пока нет видео</h1><p>Добавьте папку в приложении на сервере и дождитесь завершения анализа.</p></section>';return}
+ if(live){
+ const [t,id]=data.air[0],m=library[id]
+ root.innerHTML=`<section class="hero" style="--img:url(/cover/${id})"><span class="tag">● В ЭФИРЕ</span><h1>${mediaName(m)}</h1><p>${clock(t)} — ${clock(t+m.d)} · Осталось ${minutes(t+m.d-now())}</p><div class="row"><button class="primary" data-id="air">▶ Смотреть эфир</button><button data-id="${id}" data-zero="1">С начала</button></div></section><h2>Программа передач</h2>`+data.air.slice(0,15).map(([time,k],i)=>`<div class="line"><time>${clock(time)}</time><b>${mediaName(library[k])}</b><small>${i?'':'Сейчас'}</small></div>`).join('')
+ }else{
+ const list=data.media.filter(m=>mediaName(m).toLowerCase().includes(q.value.trim().toLowerCase())).sort((a,b)=>mediaName(a).localeCompare(mediaName(b),'ru',{numeric:true}))
+ root.innerHTML=cards(Object.keys(data.progress).map(k=>library[k]).filter(m=>list.includes(m)&&active(m)),'Продолжить просмотр')+cards(list.filter(m=>!m.ep),'Фильмы')+cards(list.filter(m=>m.ep),'Сериалы')||'<h2>Ничего не найдено</h2>'
+ }
+}
+async function refresh(){
+ const res=await fetch('/api')
+ data=await res.json()
+ offset=data.now-Date.now()/1000
+ library=Object.fromEntries(data.media.map(m=>[m.id,m]))
+ render()
+}
+function save(sec=v.currentTime){
+ if(!current||current.air||!v.readyState)return
+ lastSave=Date.now()
+ data.progress[current.id]=sec
+ return fetch('/progress/'+current.id,{method:'POST',headers:{'X-HomeTV':'1'},body:String(sec),keepalive:true})
+}
+async function play(id,zero=false){
+ const air=id==='air'
+ if(air)await refresh()
+ if(air&&!data.air.length)return
+ const [start,key]=air?data.air[0]:[0,id],m=library[key]
+ current={id:key,air,start}
+ $('#caption').innerHTML=(air?'● Эфир · ':'')+mediaName(m)
+ $('#notice').textContent=''
+ if(!modal.open)modal.showModal()
+ v.onloadedmetadata=()=>{
+ v.currentTime=air?Math.max(0,now()-start):zero||!active(m)?0:data.progress[key]
+ v.play().catch(()=>$('#notice').textContent='Нажмите ▶ для воспроизведения')
+ }
+ v.src='/video/'+key
+}
+v.onerror=()=>$('#notice').textContent='Видео недоступно. Проверьте диск или выберите «Подготовить MP4» на сервере.'
+v.ontimeupdate=()=>{if(!v.paused&&Date.now()-lastSave>5000)save()}
+v.onpause=()=>{if(!v.ended)save()}
+v.onended=()=>{if(current?.air)setTimeout(()=>{if(current?.air)play('air')},500);else save(0)}
+v.onplaying=()=>{if(current?.air&&Math.abs(v.currentTime-now()+current.start)>3)v.currentTime=Math.max(0,now()-current.start)}
+window.addEventListener('pagehide',()=>save())
+modal.onclose=async()=>{const pending=save(v.ended?0:v.currentTime);current=null;v.pause();v.removeAttribute('src');v.load();await pending;refresh()}
+$('#close').onclick=()=>modal.close()
+root.onclick=e=>{const b=e.target.closest('button');if(b)play(b.dataset.id,b.dataset.zero)}
+$('#tv').onclick=()=>{live=true;q.value='';refresh()}
+$('#cinema').onclick=()=>{live=false;refresh()}
+q.oninput=()=>{live=false;if(data)render()}
+function update(){if(!modal.open)refresh().catch(()=>root.textContent='Нет связи с сервером. Повторяем подключение…')}
+setInterval(update,15000)
+window.onfocus=update
+update()
+</script></html>
