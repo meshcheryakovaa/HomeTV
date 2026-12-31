@@ -12,13 +12,17 @@ items, schedule = {}, []
 port = 8080
 
 
-def ff(*args):
+def executable():
     try:
         from imageio_ffmpeg import get_ffmpeg_exe
         exe = get_ffmpeg_exe()
     except ImportError:
         exe = 'ffmpeg'
-    return subprocess.run([exe, '-nostdin', '-hide_banner', *map(str,args)],
+    return exe
+
+
+def ff(*args):
+    return subprocess.run([executable(), '-nostdin', '-hide_banner', *map(str,args)],
         stderr=subprocess.PIPE, stdout=subprocess.DEVNULL,
         creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)).stderr.decode(errors='replace')
 
@@ -46,6 +50,47 @@ def identify(path):
     return name[:match.start()].strip(' -') or folder.name, f'S{s:02}E{e:02}'
 
 
+SLOTS = threading.BoundedSemaphore(3)
+CHILDREN = set()
+
+
+def playback(path, info):
+    video = re.search(r'Video: (.+)', info)
+    audio = re.search(r'Audio: (\w+)', info)
+    h264 = video and video[1].startswith('h264 ') and 'yuv420p' in video[1] and 'yuv420p10' not in video[1]
+    if path.suffix.lower() == '.webm':
+        return 'direct'
+    if not h264 or path.suffix.lower() == '.avi':
+        return 'encode'
+    if audio and audio[1] != 'aac':
+        return 'audio'
+    return 'direct' if path.suffix.lower() in ('.mp4','.m4v') else 'copy'
+
+
+def stream_args(path, mode, start, encoder):
+    args = [executable(), '-nostdin','-loglevel','error','-ss',str(start),'-i',str(path),
+            '-map','0:V:0','-map','0:a:0?']
+    if mode == 'encode':
+        args += ['-vf','scale=trunc(iw/2)*2:trunc(ih/2)*2','-pix_fmt','yuv420p',
+                 '-c:v',encoder,'-g','48','-bf','0']
+        if encoder == 'libx264':
+            args += ['-preset','veryfast','-tune','zerolatency','-threads','4']
+        else:
+            args += ['-b:v','6M']
+    else:
+        args += ['-c:v','copy']
+    args += ['-c:a','copy'] if mode == 'copy' else ['-c:a','aac','-ac','2']
+    return args + ['-movflags','+empty_moov+default_base_moof+frag_keyframe',
+                   '-frag_duration','500000','-f','mp4','pipe:1']
+
+
+def stop_streams():
+    with LOCK:
+        for proc in CHILDREN:
+            if proc.poll() is None:
+                proc.kill()
+
+
 def scan(roots, status=print):
     global items, schedule
     known = read('index.json', {})
@@ -63,7 +108,7 @@ def scan(roots, status=print):
                 except OSError:
                     continue
                 key = hashlib.sha256(f'{path}:{stat.st_size}:{stat.st_mtime_ns}'.encode()).hexdigest()[:24]
-                if key in known:
+                if key in known and 'mode' in known[key]:
                     found[key] = known[key]
                     continue
                 status('Анализ • '+name)
@@ -78,7 +123,7 @@ def scan(roots, status=print):
                 title, ep = identify(path)
                 ff('-loglevel','error','-ss',duration*.24,'-i',path,'-frames:v',1,
                    '-vf','scale=960:-2','-y',HOME/(key+'.jpg'))
-                found[key] = dict(id=key,title=title,ep=ep,d=duration,path=str(path))
+                found[key] = dict(id=key,title=title,ep=ep,d=duration,path=str(path),mode=playback(path,info))
     with LOCK:
         save('index.json',found)
         items = found
@@ -168,16 +213,69 @@ class Handler(BaseHTTPRequestHandler):
         progress(k,sec)
         self.reply(b'{}')
 
+    def stream(self, item, path):
+        from urllib.parse import parse_qs
+        query = parse_qs(urlsplit(self.path).query)
+        try:
+            start = float(query.get('start',['0'])[0])
+            if not 0 <= start < item['d']:
+                raise ValueError
+        except ValueError:
+            return self.send_error(400)
+        if not SLOTS.acquire(False):
+            return self.send_error(503)
+        try:
+            mode = item.get('mode','encode')
+            # Accurate seeks can fall between keyframes.
+            if start or mode == 'direct' or 'force' in query:
+                mode = 'encode'
+            gpu = os.getenv('HOMETV_ENCODER')
+            choices = [(mode,'libx264')]
+            if mode != 'encode':
+                choices.append(('encode','libx264'))
+            elif gpu in ('h264_nvenc','h264_qsv','h264_amf') and 'force' not in query:
+                choices.insert(0,(mode,gpu))
+            self.connection.settimeout(30)
+            for method, codec in choices:
+                with subprocess.Popen(stream_args(path,method,start,codec),
+                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                        creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)) as proc:
+                    with LOCK:
+                        CHILDREN.add(proc)
+                    try:
+                        chunk = proc.stdout.read(32768)
+                        if not chunk:
+                            continue
+                        self.send_response(200)
+                        self.send_header('Content-Type','video/mp4')
+                        self.send_header('Cache-Control','no-store')
+                        self.send_header('Connection','close')
+                        self.end_headers()
+                        while chunk:
+                            self.wfile.write(chunk)
+                            chunk = proc.stdout.read(65536)
+                        return
+                    finally:
+                        if proc.poll() is None:
+                            proc.kill()
+                        with LOCK:
+                            CHILDREN.discard(proc)
+            self.send_error(502)
+        except (ConnectionError,TimeoutError):
+            pass
+        finally:
+            SLOTS.release()
+
     def do_GET(self):
         path = urlsplit(self.path).path
         if path=='/':
             return self.reply(WEB.read_bytes(),'text/html; charset=utf-8')
         if path=='/api':
             with LOCK:
-                data = dict(media=[{k:v for k,v in m.items() if k!='path'} for m in items.values()],
+                data = dict(media=[{k:v for k,v in m.items() if k!='path'} | ({'mode':'direct'} if (HOME/(m['id']+'.mp4')).exists() else {}) for m in items.values()],
                             air=guide(),now=time.time(),progress=progress())
             return self.reply(json.dumps(data).encode())
-        match = re.fullmatch('/(video|cover)/([a-f0-9]{24})',path)
+        match = re.fullmatch('/(video|cover|stream)/([a-f0-9]{24})',path)
         if not match or match[2] not in items:
             return self.send_error(404)
         key = match[2]
@@ -185,6 +283,9 @@ class Handler(BaseHTTPRequestHandler):
             cover = HOME/(key+'.jpg')
             return self.reply(cover.read_bytes(),'image/jpeg') if cover.exists() else self.send_error(404)
         p = HOME/(key+'.mp4')
+        if match[1]=='stream':
+            item = items[key]
+            return self.stream(item,Path(item['path']))
         if not p.exists():
             p = Path(items[key]['path'])
         try:
@@ -263,6 +364,7 @@ def desktop():
         nonlocal http
         if http:
             http.shutdown()
+            stop_streams()
             http.server_close()
             http = None
             address.config(text='Сервер остановлен')
@@ -345,7 +447,10 @@ def desktop():
     label('Доступ без пароля. Используйте только в доверенной сети.',10,'#aaaab0')
     toggle()
     work()
-    app.mainloop()
+    try:
+        app.mainloop()
+    finally:
+        stop_streams()
 
 
 if __name__=='__main__':

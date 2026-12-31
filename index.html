@@ -24,7 +24,7 @@ video{width:100%;max-height:70vh;background:black;margin-top:12px}#close{margin-
 </style>
 <header><strong>Home<span>TV</span></strong><nav><button id="tv">Эфир</button><button id="cinema">Кинотеатр</button></nav><input id="query" type="search" placeholder="Поиск фильма или сериала" aria-label="Поиск"></header>
 <main id="root">Подключение…</main>
-<dialog id="player"><div class="row"><b id="caption"></b><button id="close">Закрыть ×</button></div><video controls playsinline></video><p id="notice"></p></dialog>
+<dialog id="player"><div class="row"><b id="caption"></b><button id="close">Закрыть ×</button></div><video controls playsinline></video><div id="timeline" hidden><input style="width:100%;margin:12px 0" type="range" min="0" id="seek" aria-label="Перемотка фильма"><span id="elapsed"></span></div><p id="notice"></p></dialog>
 <script>
 const $=s=>document.querySelector(s),root=$('#root'),q=$('#query'),v=$('video'),modal=$('dialog')
 let data,library={},live=true,current=null,offset=0,lastSave=0
@@ -57,8 +57,8 @@ async function refresh(){
  library=Object.fromEntries(data.media.map(m=>[m.id,m]))
  render()
 }
-function save(sec=v.currentTime){
- if(!current||current.air||!v.readyState)return
+function save(sec=position()){
+ if(!current||current.air||!current.ready||!v.readyState)return
  lastSave=Date.now()
  data.progress[current.id]=sec
  return fetch('/progress/'+current.id,{method:'POST',headers:{'X-HomeTV':'1'},body:String(sec),keepalive:true})
@@ -72,19 +72,64 @@ async function play(id,zero=false){
  $('#caption').innerHTML=(air?'● Эфир · ':'')+mediaName(m)
  $('#notice').textContent=''
  if(!modal.open)modal.showModal()
- v.onloadedmetadata=()=>{
- v.currentTime=air?Math.max(0,now()-start):zero||!active(m)?0:data.progress[key]
- v.play().catch(()=>$('#notice').textContent='Нажмите ▶ для воспроизведения')
- }
- v.src='/video/'+key
+ current.initial=air?now()-start:zero||!active(m)?0:data.progress[key]
+ loadVideo(current.initial)
 }
-v.onerror=()=>$('#notice').textContent='Видео недоступно. Проверьте диск или выберите «Подготовить MP4» на сервере.'
-v.ontimeupdate=()=>{if(!v.paused&&Date.now()-lastSave>5000)save()}
+const seek=$('#seek')
+const position=()=>v.currentTime+(current?.base||0)
+const stamp=t=>[Math.floor(t/3600),Math.floor(t/60)%60,Math.floor(t%60)].map(n=>String(n).padStart(2,'0')).join(':')
+function loadVideo(sec,force=false){
+ const c=current,m=library[c.id]
+ sec=Math.max(0,Math.min(sec,m.d-.1))
+ c.stream=force||m.mode!=='direct'
+ c.force=force
+ c.base=c.stream?sec:0
+ c.ready=false
+ $('#timeline').hidden=!c.stream||c.air
+ seek.max=Math.max(0,m.d-1)
+ seek.value=sec
+ $('#elapsed').textContent=stamp(sec)+' / '+stamp(m.d)
+ $('#notice').textContent=c.stream?'Подготовка потока…':''
+ v.onloadedmetadata=()=>{
+  if(!c.stream)v.currentTime=sec
+  c.ready=true
+  $('#notice').textContent=''
+  v.play().catch(()=>{if(current===c&&!v.error)$('#notice').textContent='Нажмите ▶ для воспроизведения'})
+ }
+ v.src=c.stream?'/stream/'+c.id+'?start='+sec+(force?'&force=1':''):'/video/'+c.id
+}
+seek.onchange=()=>{if(current)loadVideo(+seek.value,current.force)}
+seek.oninput=()=>$('#elapsed').textContent=stamp(+seek.value)+' / '+stamp(library[current.id].d)
+v.onerror=()=>{
+ if(!current||!v.hasAttribute('src'))return
+ if(!current.force)return loadVideo(current.ready?position():current.initial,true)
+ $('#notice').textContent='Не удалось открыть поток. Проверьте файл и нагрузку сервера.'
+}
+v.ontimeupdate=()=>{
+ if(!current?.ready)return
+ if(current.stream&&!current.air&&!seek.matches(':active')){
+  seek.value=position()
+  $('#elapsed').textContent=stamp(position())+' / '+stamp(library[current.id].d)
+ }
+ if(!v.paused&&Date.now()-lastSave>5000)save()
+}
 v.onpause=()=>{if(!v.ended)save()}
-v.onended=()=>{if(current?.air)setTimeout(()=>{if(current?.air)play('air')},500);else save(0)}
-v.onplaying=()=>{if(current?.air&&Math.abs(v.currentTime-now()+current.start)>3)v.currentTime=Math.max(0,now()-current.start)}
+v.onended=()=>{
+ if(!current)return
+ if(position()+2<library[current.id].d)return v.onerror()
+ if(current.air)setTimeout(()=>{if(current?.air)play('air')},500)
+ else save(0)
+}
+v.onplaying=()=>{
+ if(current?.air&&Math.abs(position()-now()+current.start)>5){
+  const sec=Math.max(0,now()-current.start)
+  if(sec>=library[current.id].d)play('air')
+  else if(current.stream&&!current.synced){current.synced=true;loadVideo(sec,current.force)}
+  else if(!current.stream)v.currentTime=sec
+ }
+}
 window.addEventListener('pagehide',()=>save())
-modal.onclose=async()=>{const pending=save(v.ended?0:v.currentTime);current=null;v.pause();v.removeAttribute('src');v.load();await pending;refresh()}
+modal.onclose=async()=>{const pending=save(v.ended?0:position());current=null;v.pause();v.removeAttribute('src');v.load();await pending;refresh()}
 $('#close').onclick=()=>modal.close()
 root.onclick=e=>{const b=e.target.closest('button');if(b)play(b.dataset.id,b.dataset.zero)}
 $('#tv').onclick=()=>{live=true;q.value='';refresh()}
