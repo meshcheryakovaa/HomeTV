@@ -1,0 +1,45 @@
+name: Release HomeTV v1.2.0
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-v12.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  playback:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          python -m pip install playwright
+          export CHROME=$(which google-chrome)
+          python browser_test.py
+          python -u stream_test.py
+          python lite_test.py
+  release:
+    needs: playback
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m pip install -r requirements.txt
+          python -m PyInstaller --clean -y --onefile --windowed --name HomeTV --add-data "index.html;." --add-data "lite.html;." --collect-all imageio_ffmpeg server.py
+      - run: python windows_test.py
+      - name: Publish Windows executable
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v1.2.0 dist/HomeTV.exe --target "$env:GITHUB_SHA" --title "HomeTV 1.2.0 · Windows x64" --notes "HomeTV Lite для Surface RT: добавьте /lite к адресу сервера. Скачайте HomeTV.exe и запустите в Windows 11 x64. Нажмите «+ Папка», выберите каталог с видео и откройте http://localhost:8080. Разрешайте доступ только в домашней сети. Python не требуется."
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          gh release view v1.2.0 --json assets,url

@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HomeTV Lite</title>
+<style>
+*{box-sizing:border-box}
+body{background:#10141b;color:#f7f8fb;font:18px "Segoe UI",sans-serif;max-width:980px;margin:auto;padding:12px 3%}
+button,input{font:inherit;border:0;border-radius:5px;color:white;background:#242c39;padding:12px 18px;min-height:50px;margin:3px 0}
+button{cursor:pointer;-ms-touch-action:manipulation;touch-action:manipulation}
+button:active,.on{background:#ffa365;color:#17191d}
+button:disabled{color:#798495}
+a,small,span{color:#aebccc}a{float:right;padding:10px;font-size:16px}
+strong{font-size:26px}em{color:#ffa365;font-style:normal}
+#tabs{margin:12px 0}#search input{width:64%}
+.row{width:100%;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row span{float:right;font-size:16px;margin-left:10px}
+#hero{background:#202b39;padding:20px;margin:14px 0;border-left:4px solid #ffa365}
+h1{font-size:27px;margin:10px 0 16px;word-wrap:break-word}
+video{width:100%;height:65vh;background:#000;display:block}
+#info{margin:10px 0}#pager{text-align:center}#page{margin:0 12px}
+#watch,#search,#pager,#hero{display:none}
+</style></head>
+<body>
+<div id="home">
+<a href="/?full=1">Полная версия</a><strong>Home<em>TV</em> <small>Lite</small></strong>
+<div id="tabs"><button id="tv">Эфир</button> <button id="films">Кинотеатр</button> <button id="refresh">Обновить</button></div>
+<form id="search"><input id="q" type="search" placeholder="Фильм или сериал" aria-label="Поиск"> <button>Найти</button></form>
+<div id="hero"><em>● СЕЙЧАС В ЭФИРЕ</em><h1 id="title"></h1><button class="on" id="live">Смотреть эфир</button> <button id="begin">С начала</button></div>
+<div id="info"></div><div id="rows"></div>
+<div id="pager"><button id="prev">Назад</button><span id="page"></span><button id="next">Далее</button></div>
+</div>
+<div id="watch"><button id="back">‹ Назад</button> <b id="name"></b>
+<video id="v" controls preload="metadata"></video>
+<div id="controls"><button id="minus">−30 с</button> <button id="plus">+30 с</button> <button id="restart">С начала</button> <span id="time"></span></div>
+<div id="note"></div></div>
+<script>
+(function(){
+'use strict';
+function el(id){return document.getElementById(id);}
+function show(id,on){el(id).style.display=on?'block':'none';}
+function text(id,s){el(id).textContent=s;}
+function two(n){return n<10?'0'+n:String(n);}
+function stamp(s){return Math.floor(s/60)+':'+two(Math.floor(s%60));}
+function clock(t){var d=new Date(t*1000);return two(d.getHours())+':'+two(d.getMinutes());}
+var v=el('v'),cinema=false,page=0,serial=0,delta=0,first=null,film=null,air=false,base=0,ready=false,last=0,stream=false;
+function now(){return Date.now()/1000+delta;}
+function resume(m){return m.pos>0&&m.pos<m.d-2?m.pos:0;}
+function add(m){
+ var b=document.createElement('button'),s=document.createElement('span');
+ b.className='row';
+ s.textContent=cinema?(resume(m)?'С '+stamp(m.pos):Math.ceil(m.d/60)+' мин'):clock(m.start);
+ b.appendChild(s);b.appendChild(document.createTextNode(m.name));
+ b.onclick=function(){play(m,false);};
+ el('rows').appendChild(b);
+}
+function list(tune){
+ var id=++serial,x=new XMLHttpRequest();
+ x.open('GET','/lite/list?ts='+Date.now()+(cinema?'&cinema=1&page='+page+'&q='+encodeURIComponent(el('q').value):''),true);
+ x.timeout=12000;
+ function fail(){if(serial===id){text('info','Нет связи. Нажмите «Обновить».');if(tune)text('note','Эфир недоступен. Вернитесь в меню.');}}
+ x.onerror=x.ontimeout=fail;
+ x.onload=function(){
+  if(id!==serial)return;
+  if(x.status!==200){fail();return;}
+  var data=JSON.parse(x.responseText),a=data.rows,i;
+  delta=data.now-Date.now()/1000;
+  first=a[0];
+  if(tune&&first){play(first,true);return;}
+  if(tune){closePlayer();return;}
+  el('rows').innerHTML='';
+  show('hero',!cinema&&!!first);
+  show('pager',cinema&&data.pages>1);
+  text('info',!first?'Ничего не найдено':cinema?'':'Далее в эфире');
+  if(cinema){
+   page=data.page;
+   text('page',(page+1)+' / '+data.pages);
+   el('prev').disabled=!page;el('next').disabled=page+1>=data.pages;
+  }else if(first)text('title',first.name);
+  for(i=cinema?0:1;i<a.length;i++)add(a[i]);
+ };
+ x.send();
+}
+function tab(c){
+ cinema=c;page=0;show('search',c);show('hero',false);show('pager',false);
+ el('rows').innerHTML='';text('info','Загрузка…');
+ el('tv').className=c?'':'on';el('films').className=c?'on':'';
+ list(false);
+}
+function position(){return base+(v.currentTime||0);}
+function save(sec){
+ if(!film||air||!ready)return;
+ var x=new XMLHttpRequest();
+ x.open('POST','/progress/'+film.id,true);x.setRequestHeader('X-HomeTV','1');
+ x.send(String(sec));last=Date.now();
+}
+function load(sec,light){
+ ready=false;stream=light;sec=Math.max(0,Math.min(film.d-0.1,sec));base=light?sec:0;
+ text('note','Загрузка…');text('time','');
+ v.onloadedmetadata=function(){
+  if(!film)return;
+  if(!light&&sec>0){try{v.currentTime=sec;}catch(e){load(sec,true);return;}}
+  ready=true;text('note','Нажмите ▶ для просмотра');v.play();
+ };
+ v.src=light?'/stream/'+film.id+'?lite=1&start='+sec:'/video/'+film.id;
+ v.load();
+}
+function play(m,live,zero){
+ ++serial;film=m;air=live;last=Date.now();show('home',false);show('watch',true);show('controls',!air);
+ text('name',m.name);window.scrollTo(0,0);
+ load(live?now()-m.start:zero?0:resume(m),!m.direct);
+}
+function closePlayer(){
+ ++serial;save(v.ended?0:position());film=null;ready=false;air=false;
+ v.pause();v.removeAttribute('src');v.load();show('watch',false);show('home',true);list(false);
+}
+v.onplaying=function(){text('note','');};
+v.onerror=function(){
+ if(!film)return;
+ if(!stream)load(air?now()-film.start:ready?position():resume(film),true);
+ else text('note','Поток недоступен. Попробуйте «Подготовить MP4» на ПК для всей медиатеки.');
+};
+v.ontimeupdate=function(){
+ if(!film||!ready||air)return;
+ text('time',stamp(position())+' / '+stamp(film.d));
+ if(Date.now()-last>10000)save(position());
+};
+v.onpause=function(){if(!v.ended)save(position());};
+v.onended=function(){if(air){setTimeout(function(){if(air)list(true);},500);}else save(0);};
+function jump(n){if(ready)load(n,stream);}
+el('minus').onclick=function(){jump(position()-30);};
+el('plus').onclick=function(){jump(position()+30);};
+el('restart').onclick=function(){jump(0);};
+el('back').onclick=closePlayer;
+el('tv').onclick=function(){tab(false);};
+el('films').onclick=function(){tab(true);};
+el('live').onclick=function(){list(true);};
+el('begin').onclick=function(){if(first){play(first,false,true);}};
+el('search').onsubmit=function(){page=0;list(false);return false;};
+el('refresh').onclick=function(){list(false);};
+el('prev').onclick=function(){page--;list(false);window.scrollTo(0,0);};
+el('next').onclick=function(){page++;list(false);window.scrollTo(0,0);};
+setInterval(function(){if(!film&&!cinema&&first&&now()>=first.start+first.d)list(false);},15000);
+tab(false);
+}());
+</script></body></html>

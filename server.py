@@ -67,10 +67,14 @@ def playback(path, info):
     return 'direct' if path.suffix.lower() in ('.mp4','.m4v') else 'copy'
 
 
-def stream_args(path, mode, start, encoder):
+def stream_args(path, mode, start, encoder, lite=False):
     args = [executable(), '-nostdin','-loglevel','error','-ss',str(start),'-i',str(path),
             '-map','0:V:0','-map','0:a:0?']
-    if mode == 'encode':
+    if lite:
+        args += ['-vf',"scale=w='min(iw,1280)':h='min(ih,720)':force_original_aspect_ratio=decrease:force_divisible_by=2,fps=25",
+                 '-c:v','libx264','-preset','veryfast','-threads','4','-pix_fmt','yuv420p',
+                 '-profile:v','baseline','-level','3.1','-maxrate','2200k','-bufsize','4400k','-g','50']
+    elif mode == 'encode':
         args += ['-vf','scale=trunc(iw/2)*2:trunc(ih/2)*2','-pix_fmt','yuv420p',
                  '-c:v',encoder,'-g','48','-bf','0']
         if encoder == 'libx264':
@@ -235,9 +239,11 @@ class Handler(BaseHTTPRequestHandler):
                 choices.append(('encode','libx264'))
             elif gpu in ('h264_nvenc','h264_qsv','h264_amf') and 'force' not in query:
                 choices.insert(0,(mode,gpu))
+            if 'lite' in query:
+                choices = [('encode','libx264')]
             self.connection.settimeout(30)
             for method, codec in choices:
-                with subprocess.Popen(stream_args(path,method,start,codec),
+                with subprocess.Popen(stream_args(path,method,start,codec,'lite' in query),
                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                         creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)) as proc:
                     with LOCK:
@@ -266,8 +272,39 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             SLOTS.release()
 
+    def lite_list(self):
+        from urllib.parse import parse_qs
+        args = parse_qs(urlsplit(self.path).query)
+        q = args.get('q',[''])[0].casefold().strip()
+        try:
+            page = max(0,int(args.get('page',['0'])[0]))
+        except ValueError:
+            return self.send_error(400)
+        with LOCK:
+            times = guide()[:7]
+            saved = progress()
+            def row(k):
+                m = items[k]
+                return dict(id=k,name=(m['title']+' '+m['ep']).strip(),d=m['d'],
+                            pos=saved.get(k,0),direct=(HOME/(k+'.mp4')).exists() or
+                            (m.get('mode')=='direct' and Path(m['path']).suffix.lower()!='.webm'))
+            result = dict(now=time.time())
+            if 'cinema' in args:
+                keys = [k for k,m in items.items() if q in (m['title']+' '+m['ep']).casefold()]
+                keys.sort(key=lambda k:(items[k]['title'].casefold(),items[k]['ep']))
+                pages = max(1,(len(keys)+9)//10)
+                page = min(page,pages-1)
+                result.update(page=page,pages=pages,rows=[row(k) for k in keys[page*10:page*10+10]])
+            else:
+                result['rows'] = [dict(row(k),start=t) for t,k in times]
+        return self.reply(json.dumps(result,ensure_ascii=False).encode())
+
     def do_GET(self):
         path = urlsplit(self.path).path
+        if path == '/lite/list':
+            return self.lite_list()
+        if path in ('/lite','/lite/') or (self.path=='/' and 'Trident/' in self.headers.get('User-Agent','')):
+            return self.reply(WEB.with_name('lite.html').read_bytes(),'text/html; charset=utf-8')
         if path=='/':
             return self.reply(WEB.read_bytes(),'text/html; charset=utf-8')
         if path=='/api':

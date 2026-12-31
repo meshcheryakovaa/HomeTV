@@ -22,7 +22,7 @@ dialog{background:#161619;color:white;border:0;border-radius:18px;width:min(960p
 video{width:100%;max-height:70vh;background:black;margin-top:12px}#close{margin-left:auto}
 @media(max-width:720px){header{gap:7px}nav{gap:0}strong{font-size:22px;margin:0}nav button{font-size:14px}input{width:100%}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.hero{background-position:center}.card{font-size:14px}}
 </style>
-<header><strong>Home<span>TV</span></strong><nav><button id="tv">Эфир</button><button id="cinema">Кинотеатр</button></nav><input id="query" type="search" placeholder="Поиск фильма или сериала" aria-label="Поиск"></header>
+<header><strong>Home<span>TV</span></strong><nav><button id="tv">Эфир</button><button id="cinema">Кинотеатр</button></nav><a style="color:#ff9850;padding:10px" href="/lite">Lite</a><input id="query" type="search" placeholder="Поиск фильма или сериала" aria-label="Поиск"></header>
 <main id="root">Подключение…</main>
 <dialog id="player"><div class="row"><b id="caption"></b><button id="close">Закрыть ×</button></div><video controls playsinline></video><div id="timeline" hidden><input style="width:100%;margin:12px 0" type="range" min="0" id="seek" aria-label="Перемотка фильма"><span id="elapsed"></span></div><p id="notice"></p></dialog>
 <script>

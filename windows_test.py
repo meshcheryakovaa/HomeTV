@@ -31,6 +31,7 @@ try:
         raise RuntimeError('No media after 40 seconds')
     assert data['media'][0]['title']=='Sample'
     assert b'HomeTV' in urllib.request.urlopen(base).read()
+    assert b"HomeTV Lite" in urllib.request.urlopen(base+"/lite").read()
     assert urllib.request.urlopen(base+'/cover/'+data['air'][0][1]).read(2)==b'\xff\xd8'
 finally:
     subprocess.run(['taskkill','/PID',str(app.pid),'/T','/F'])
