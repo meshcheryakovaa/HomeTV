@@ -16,7 +16,9 @@ with sync_playwright() as pw:
   p.wait_for_function('v.currentTime>0.3 && !v.paused && !current.force')
   p.evaluate('seek.value=7;seek.onchange()')
   p.wait_for_function('current.ready && position()>7.3 && !v.paused')
-  p.click('#close')
+  with p.expect_response(lambda r:r.url.endswith("/progress/"+key)) as saved:
+   p.click("#close")
+  assert saved.value.ok
   p.wait_for_function('current===null')
   assert 7<=s.progress()[key]<11
   p.evaluate('id=>play(id)',key)

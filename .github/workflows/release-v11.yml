@@ -19,7 +19,7 @@ jobs:
           python -m pip install playwright
           export CHROME=$(which google-chrome)
           python browser_test.py
-          python stream_test.py
+          python -u stream_test.py
   release:
     needs: playback
     if: github.ref == 'refs/heads/main'
